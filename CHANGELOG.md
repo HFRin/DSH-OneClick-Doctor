@@ -1,6 +1,33 @@
 # 更新日志
 
-本文件记录 DSH 一键诊断的版本变化，版本号与 [Releases](https://github.com/HF-MTF/DSH-OneClick-Doctor/releases) 页面的 tag 对应。
+本文件记录 DSH 一键诊断的版本变化，版本号与 [Releases](https://github.com/HFRin/DSH-OneClick-Doctor/releases) 页面的 tag 对应。
+
+## v1.1.0 — 2026-12-08
+
+**目录探测能力增强（本次重点）**
+
+- 新增 **注册表线索**：读「已安装的程序」清单（HKLM / HKCU 的 32 位与 64 位 `Uninstall` 键），`DisplayName` 命中 dsh / deepseek / harness / 深度求索 时，依次用 `InstallLocation`、`DisplayIcon`、`UninstallString` 反推安装根
+- 新增 **资源管理器运行记录（MuiCache）与 Win+R 历史（RunMRU）线索**：用户双击过的启动器，即使安装目录被改名、桌面快捷方式被删，也能靠这条定位
+- 新增 **上次定位结果缓存**：命中后写入 `%LOCALAPPDATA%\DSHDoctor\last-root.txt`，第二次起秒回；`--no-cache` 可忽略缓存强制重新探测
+- **进程反查放宽**：不再要求 `node.exe` 的父目录必须叫 `node`，改为从 exe 所在目录向上 4 级逐层打结构分，兼容自定义目录结构
+- **快捷方式反查扩容**：新增「最近使用（Recent）」与「快速启动栏」，从目标向上探测的层级由 3 级放宽到 5 级
+- **常见位置新增模糊匹配**：各盘符根目录、桌面、文档、下载、Program Files、LocalAppData 的下一层里，名字带 dsh / deepseek / harness 的文件夹都会进入候选（只列一层，代价很低）
+- **结构指纹增补**：`launcher-src\lib`(+25)、`dsh\package.json`(+10)、`home\profiles\web`(+15)、「`node\node.exe` 与 `dsh\package.json` 同时存在」(+10) 参与评分，更不容易把包内片段误判成安装根
+- **扫描策略改为双队列**：已露出 `node\` 或 `dsh\` 子目录的分支进 hot 队列优先展开，其余按广度优先走 cold 队列，巨型目录里命中更快；多个候选时取最高分，评分 ≥100（已找到 `bin.js`）立即收工
+- 扫描计时改用 `Stopwatch`，不再受 `Environment.TickCount` 24.9 天回绕影响
+
+**新增命令行开关**
+
+| 开关 | 作用 |
+| --- | --- |
+| `--probe` | 只跑路径探测并打印结论（安装目录 / 数据目录 / Node / 主程序 / 探测过程），提交 issue 时附这段输出最有用 |
+| `--no-fast` | 跳过快速通道（端口 → 进程 → 缓存），只用慢通道定位，用于排查「为什么定位到的是旧路径」 |
+| `--no-cache` | 忽略上次定位缓存，强制完整重探 |
+
+**验证**
+
+- 本机 Windows + .NET Framework 4.8，用系统自带 `csc.exe`（4.0.30319）重新编译通过，无警告
+- 实测覆盖：`--probe` 快通道、`--probe --no-fast --no-cache` 慢通道、错误 `--root` 的回退与提示、`--auto` 自检退出码
 
 ## v1.0.5 — 2026-09-30
 
@@ -19,7 +46,7 @@
 
 - 未定位到安装目录时，「磁盘空间」检查会抛 `值不能为 null。参数名: driveName`；现在退回检查系统盘
 
-## 未发布
+## v1.0.5 之后的仓库整理（随 main 生效，未单独打 tag）
 
 **命名统一**
 - 仓库更名为 `DSH-Doctor`（原 `DeepSeek-Harness-Environment-One-Click-Diagnostic-and-Repair-Tool`）

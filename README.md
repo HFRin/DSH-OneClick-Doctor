@@ -5,14 +5,14 @@
 [English](README_EN.md) ｜ **简体中文**
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/HF-MTF/DSH-OneClick-Doctor?label=release&color=green)](https://github.com/HF-MTF/DSH-OneClick-Doctor/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://github.com/HF-MTF/DSH-OneClick-Doctor)
-[![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white)](https://github.com/HF-MTF/DSH-OneClick-Doctor)
-[![Stars](https://img.shields.io/github/stars/HF-MTF/DSH-OneClick-Doctor?style=social)](https://github.com/HF-MTF/DSH-OneClick-Doctor/stargazers)
+[![Release](https://img.shields.io/github/v/release/HF-MTF/DSH-OneClick-Doctor?label=release&color=green)](https://github.com/HFRin/DSH-OneClick-Doctor/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://github.com/HFRin/DSH-OneClick-Doctor)
+[![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white)](https://github.com/HFRin/DSH-OneClick-Doctor)
+[![Stars](https://img.shields.io/github/stars/HF-MTF/DSH-OneClick-Doctor?style=social)](https://github.com/HFRin/DSH-OneClick-Doctor/stargazers)
 
 > DeepSeek Harness 起不来、插件加载失败、页面打不开的时候，双击它 —— 自己查出病因，能修的顺手修好，再复检一遍告诉你结果。
 
-**[⬇ 下载最新版](https://github.com/HF-MTF/DSH-OneClick-Doctor/releases/latest)** · 解压后双击 `DSH一键诊断.exe` 即用 —— 无需安装、无需配置、放在哪个目录都能跑。
+**[⬇ 下载最新版](https://github.com/HFRin/DSH-OneClick-Doctor/releases/latest)** · 解压后双击 `DSH一键诊断.exe` 即用 —— 无需安装、无需配置、放在哪个目录都能跑。
 
 适用于 Windows 上的 DeepSeek Harness 本地安装。单文件、无第三方依赖（.NET Framework 4.8 系统自带）。
 
@@ -66,7 +66,7 @@
 
 ### 方式一：直接用（推荐）
 
-到 **[Releases](https://github.com/HF-MTF/DSH-OneClick-Doctor/releases/latest)** 下载压缩包，解压后双击 `DSH一键诊断.exe` 即可 —— **它放在任何位置都能用**，会自己探测 DSH 装在哪。
+到 **[Releases](https://github.com/HFRin/DSH-OneClick-Doctor/releases/latest)** 下载压缩包，解压后双击 `DSH一键诊断.exe` 即可 —— **它放在任何位置都能用**，会自己探测 DSH 装在哪。
 
 > 想让它待在 DSH 目录里？不用手动找：双击 `一键编译.bat` 会自动探测并复制过去；已经编译好了的话，运行一次 `DSH一键诊断.exe --deploy` 也一样。
 
@@ -100,6 +100,9 @@
 | `--dsh <路径>` | 指定 dsh 的 bin.js |
 | `--port <端口>` | 指定 DSH 服务端口（默认 3080），用于从运行中的服务反查安装位置 |
 | `DSH一键诊断.exe --deploy` | 自动探测 DSH 安装目录，把自身复制过去（探测逻辑和运行时同一套）|
+| `DSH一键诊断.exe --probe` | **只做路径探测**并打印安装目录/数据目录/Node/主程序与探测过程，不跑全套检查（反馈问题时附这段输出最有用）|
+| `--no-fast` | 跳过快速通道（端口 → 进程 → 缓存），只用慢通道定位；排查「为什么定位到的是旧路径」时用 |
+| `--no-cache` | 忽略上次定位缓存，强制完整重探 |
 
 示例：
 
@@ -153,14 +156,19 @@ DSH一键诊断.exe --auto --fix --root "D:\MyDSH"
 
 1. 命令行 `--root <路径>`
 2. **从正在运行的 DSH 服务反查**（端口 → PID → 进程路径 → 往上两级）—— DSH 开着的时候这条最准
-3. **从正在运行的 node 进程反查**（node.exe 所在目录的上一级）
-4. 程序自身目录，以及**往上四级**
-5. 环境变量 `DSH_ROOT` / `DSH_INSTALL` / `DSH_DIR`
-6. 由 `DSH_HOME` 反推
-7. **桌面与开始菜单的快捷方式**（读 `.lnk` 指向的目标路径）
-8. 常见位置：所有固定盘符 × `DeepSeekHarness` / `DeepSeek-Harness` / `DSH` / `dsh` / `Harness` / `DeepSeek`，外加用户目录、桌面、文档、下载下的同名目录
-9. **扫描用户目录**（用户根 / 桌面 / 文档 / 下载 / OneDrive / `%LOCALAPPDATA%\Programs` / Program Files），深度 3，12 秒预算
-10. **扫描所有固定盘符**，深度 5，45 秒预算
+3. **从正在运行的 node 进程反查**（从 exe 所在目录往上四级逐层打结构分，不再要求目录必须叫 `node`）
+4. **上次定位成功的路径缓存**（`%LOCALAPPDATA%\DSHDoctor\last-root.txt`，`--no-cache` 可跳过）
+5. 程序自身目录，以及**往上四级**
+6. 环境变量 `DSH_ROOT` / `DSH_INSTALL` / `DSH_DIR`
+7. 由 `DSH_HOME` 反推
+8. **注册表的「已安装的程序」清单**（`InstallLocation` / `DisplayIcon` / `UninstallString`）
+9. **资源管理器运行记录（MuiCache）与 Win+R 历史（RunMRU）** —— 双击过的启动器即使改名、快捷方式被删也认得
+10. **桌面 / 公共桌面 / 开始菜单 / 最近使用 / 快速启动栏的快捷方式**（读 `.lnk` 目标，往上五级）
+11. 常见位置：所有固定盘符 × `DeepSeekHarness` / `DeepSeek-Harness` / `DSH` / `dsh` / `Harness` / `DeepSeek`，外加用户目录、桌面、文档、下载下的同名目录；再把各盘根与常用目录**下一层里名字带 dsh/deepseek/harness 的文件夹**也纳入候选
+12. **扫描用户目录**（用户根 / 桌面 / 文档 / 下载 / OneDrive / `%LOCALAPPDATA%\Programs` / Program Files），深度 3，12 秒预算
+13. **扫描所有固定盘符**，深度 5，45 秒预算
+
+> 前三条是「快通道」，通常几十毫秒就结束；`--no-fast` 可以把它们整体跳过，只验证后面的慢通道。
 
 ### 怎么判断一个目录「像不像」DSH 安装根
 
@@ -172,11 +180,17 @@ DSH一键诊断.exe --auto --fix --root "D:\MyDSH"
 | `dsh\node_modules\@deepseek-ai` 目录存在 | +50 |
 | `node\node.exe` 存在 | +30 |
 | `home\profiles` 存在 | +30 |
+| `launcher-src\lib` 存在（v1.1.0）| +25 |
 | `dsh` 目录存在 | +20 |
 | `home` 目录存在 | +15 |
+| `home\profiles\web` 存在（v1.1.0）| +15 |
 | `node` 目录存在 | +10 |
+| `dsh\package.json` 存在（v1.1.0）| +10 |
+| `node\node.exe` 与 `dsh\package.json` 同时存在（v1.1.0）| +10 |
 
 **硬门槛**：既没有 `dsh` 目录也没有 `bin.js` 的目录直接淘汰；只有 `dsh` 一个目录、既无 `node` 也无 `home` 的也淘汰（那多半是 dsh 包本身而不是安装根）。**总分 ≥ 45 才算命中。**
+
+扫描时用**双队列**：已经露出 `node\` 或 `dsh\` 子目录的分支进 hot 队列优先展开，其余按广度优先走 cold 队列，所以在大目录里也能尽快撞到真安装根。一轮里出现多个候选时**取评分最高的那个**；一旦某个候选评分 ≥ 100（已经找到 `bin.js`）就立即收工，不再翻完整个盘。
 
 所以哪怕你的文件夹叫「我的工具」「DeepSeek」或者一串随机字符，只要结构对就能认出来。
 
@@ -235,7 +249,7 @@ DSH 一键诊断报告   2026-09-29 14:20:51
 ## 常见问题
 
 **提示「没有探测到 DSH 安装目录」？**
-用 `--root <路径>` 指定，或界面点「更改目录」。指定的那一层应该同时含 `dsh`、`node`、`home`。如果自动探测就是找不到你的安装方式，欢迎用 [探测失败模板](https://github.com/HF-MTF/DSH-OneClick-Doctor/issues/new?template=detect_failure.yml) 反馈，这类问题修起来很快。
+用 `--root <路径>` 指定，或界面点「更改目录」。指定的那一层应该同时含 `dsh`、`node`、`home`。如果自动探测就是找不到你的安装方式，欢迎用 [探测失败模板](https://github.com/HFRin/DSH-OneClick-Doctor/issues/new?template=detect_failure.yml) 反馈，这类问题修起来很快。
 
 **修复会不会改坏我的配置？**
 改任何配置前都会留 `.bak-diag-时间戳` 备份。插件不兼容优先写豁免而不是删插件。所有删除都在路径边界校验之后执行。
@@ -283,9 +297,9 @@ DSH 一键诊断报告   2026-09-29 14:20:51
 
 欢迎提交 Issue 和 PR。动手之前请先读一遍 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
-- 🐞 [报告 Bug](https://github.com/HF-MTF/DSH-OneClick-Doctor/issues/new?template=bug_report.yml)
-- 🔍 [探测不到 DSH 目录](https://github.com/HF-MTF/DSH-OneClick-Doctor/issues/new?template=detect_failure.yml) —— 目前最常收到的一类问题
-- 💡 [功能建议](https://github.com/HF-MTF/DSH-OneClick-Doctor/issues/new?template=feature_request.yml)
+- 🐞 [报告 Bug](https://github.com/HFRin/DSH-OneClick-Doctor/issues/new?template=bug_report.yml)
+- 🔍 [探测不到 DSH 目录](https://github.com/HFRin/DSH-OneClick-Doctor/issues/new?template=detect_failure.yml) —— 目前最常收到的一类问题
+- 💡 [功能建议](https://github.com/HFRin/DSH-OneClick-Doctor/issues/new?template=feature_request.yml)
 - 🔒 安全问题请按 [SECURITY.md](SECURITY.md) 的方式报告
 
 > 提 Issue 时**附上诊断报告**（运行 `DSH一键诊断.exe --auto` 得到的 `DSH诊断报告.txt` 全文）能极大加快定位速度。

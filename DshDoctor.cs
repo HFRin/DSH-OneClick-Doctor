@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -109,6 +109,11 @@ namespace DshDoctor
                 if (hasNode) s += 10;
                 if (Directory.Exists(Path.Combine(dir, @"home\profiles"))) s += 30;
                 if (hasHome) s += 15;
+                // v1.1.0 增补线索：安装器与启动脚本留下的痕迹，用来区分"真安装根"和"包里挖出来的片段"
+                if (Directory.Exists(Path.Combine(dir, @"launcher-src\lib"))) s += 25;
+                if (File.Exists(Path.Combine(dir, @"dsh\package.json"))) s += 10;
+                if (Directory.Exists(Path.Combine(dir, @"home\profiles\web"))) s += 15;
+                if (File.Exists(Path.Combine(dir, @"node\node.exe")) && File.Exists(Path.Combine(dir, @"dsh\package.json"))) s += 10;
                 return s;
             }
             catch { return -1; }
@@ -183,15 +188,27 @@ namespace DshDoctor
             // 1) 命令行指定
             if (!string.IsNullOrEmpty(forced))
             {
-                if (Directory.Exists(forced)) { log.Add("命令行指定"); return forced; }
+                if (Directory.Exists(forced))
+                {
+                    if (LooksLikeRoot(forced)) { log.Add("命令行指定"); return forced; }
+                    // v1.1.0：显式指定的路径始终尊重，但要把"结构不对"说出来，否则后面一屏报错会让人以为工具坏了
+                    log.Add("命令行指定的目录不像 DSH 安装根（缺 dsh / node / home），仍按指定路径使用；要重新自动探测请去掉 --root");
+                    return forced;
+                }
                 log.Add("命令行指定的安装目录不存在：" + forced);
             }
             // 2) DSH 正在运行：从监听端口反查（最可靠）
-            string byPort = DetectRootFromPort(log);
-            if (byPort != null) return byPort;
-            // 3) 从任何正在运行的 node 进程反查
-            string byNode = DetectRootFromNodeProc(log);
-            if (byNode != null) return byNode;
+            if (!SkipFast)
+            {
+                string byPort = DetectRootFromPort(log);
+                if (byPort != null) return byPort;
+                // 3) 从任何正在运行的 node 进程反查
+                string byNode = DetectRootFromNodeProc(log);
+                if (byNode != null) return byNode;
+                // 3.5) 上次定位成功的路径（缓存，秒回；--no-cache 可跳过）
+                string byCache = LoadCachedRoot(log);
+                if (byCache != null) return byCache;
+            }
             // 4) 程序自身目录，以及往上四级
             string self = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
             string cur = self;
@@ -221,13 +238,19 @@ namespace DshDoctor
                 }
                 catch { }
             }
-            // 7) 桌面 / 开始菜单的快捷方式反查
+            // 7) 注册表：已安装程序清单（InstallLocation / DisplayIcon）
+            string byUninst = DetectRootFromUninstall(log);
+            if (byUninst != null) return byUninst;
+            // 7.5) 注册表：资源管理器运行记录 / Win+R 历史
+            string byHist = DetectRootFromShellHistory(log);
+            if (byHist != null) return byHist;
+            // 8) 桌面 / 开始菜单 / 最近使用的快捷方式反查
             string byLnk = DetectRootFromShortcut(log);
             if (byLnk != null) return byLnk;
-            // 8) 常见位置：所有固定盘符 × 一批常见目录名
+            // 9) 常见位置：所有固定盘符 × 一批常见目录名
             string byCommon = DetectRootFromCommon(log);
             if (byCommon != null) return byCommon;
-            // 9) 扫描用户目录（桌面 / 文档 / 下载 / 用户根 / AppData / Program Files）
+            // 10) 扫描用户目录（桌面 / 文档 / 下载 / 用户根 / AppData / Program Files）
             string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string upf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             List<string> userRoots = new List<string>();
@@ -241,7 +264,7 @@ namespace DshDoctor
             userRoots.Add(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86));
             string hit = ScanForRoot(userRoots, 3, 20000, 12000, log, "扫描用户目录");
             if (hit != null) return hit;
-            // 10) 扫描所有固定盘符
+            // 11) 扫描所有固定盘符
             List<string> drives = new List<string>();
             try
             {
@@ -256,7 +279,10 @@ namespace DshDoctor
             return null;
         }
 
-        /// <summary>从正在运行的 node 进程反查：node 目录的上一级就是安装根。</summary>
+        /// <summary>
+        /// 从正在运行的 node 进程反查。v1.1.0 起不再要求 node.exe 的父目录必须叫 node ——
+        /// 从 exe 所在目录往上逐级测结构指纹，任意一层像安装根就采用。
+        /// </summary>
         static string DetectRootFromNodeProc(List<string> log)
         {
             try
@@ -269,15 +295,208 @@ namespace DshDoctor
                         if (string.IsNullOrEmpty(f)) continue;
                         string d = Path.GetDirectoryName(f);
                         if (string.IsNullOrEmpty(d)) continue;
-                        if (!string.Equals(Path.GetFileName(d), "node", StringComparison.OrdinalIgnoreCase)) continue;
-                        string cand = Path.GetDirectoryName(d);
-                        if (LooksLikeRoot(cand)) { log.Add("从运行中的 node 进程反查（PID " + p.Id + "）"); return cand; }
+                        if (string.Equals(Path.GetFileName(d), "node", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string cand = Path.GetDirectoryName(d);
+                            if (LooksLikeRoot(cand)) { log.Add("从运行中的 node 进程反查（PID " + p.Id + "）"); return cand; }
+                        }
+                        string cur = d;
+                        for (int k = 0; k < 4 && !string.IsNullOrEmpty(cur); k++)
+                        {
+                            if (LooksLikeRoot(cur)) { log.Add("从运行中的 node 进程反查（PID " + p.Id + "，向上 " + k + " 级）"); return cur; }
+                            try { cur = Path.GetDirectoryName(cur); } catch { cur = null; }
+                        }
                     }
                     catch { }
                 }
             }
             catch { }
             return null;
+        }
+
+        // ── 注册表线索（v1.1.0 新增）────────────────────────────────────────
+        // 安装器几乎都会在"已安装的程序"里留下 InstallLocation / DisplayIcon；
+        // 用户双击过的 exe 会被资源管理器记进 MuiCache / RunMRU。
+        // 这两处线索比全盘扫描快几个数量级，而且不受"改名"影响。
+        static readonly string[] RegUninstallKeys = new string[] {
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+        };
+
+        static bool LooksLikeDshName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string n = name.ToLowerInvariant();
+            return n.Contains("deepseek") || n.Contains("dsh") || n.Contains("harness") || n.Contains("深度求索");
+        }
+
+        /// <summary>从任意字符串里抠出第一个盘符路径（去引号、去 ",0" 这类图标索引、去命令行参数）。</summary>
+        static string FirstPathIn(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            for (int i = 0; i < raw.Length - 1; i++)
+            {
+                if (!char.IsLetter(raw[i]) || raw[i + 1] != ':') continue;
+                int j = i + 2;
+                while (j < raw.Length && raw[j] != '"' && raw[j] != ',' && raw[j] != ';' && raw[j] != '|') j++;
+                string p = raw.Substring(i, j - i).Trim().Trim('"', '\'');
+                if (p.Length > 3) return p;
+            }
+            return null;
+        }
+
+        /// <summary>把注册表里的一条路径转成安装根：路径本身或往上四级，哪层像安装根用哪层。</summary>
+        static string ProbeRegPath(string raw)
+        {
+            string p = FirstPathIn(raw);
+            if (string.IsNullOrEmpty(p)) return null;
+            try
+            {
+                if (!File.Exists(p) && !Directory.Exists(p)) return null;
+                string cur = File.Exists(p) ? Path.GetDirectoryName(p) : p;
+                for (int k = 0; k < 5 && !string.IsNullOrEmpty(cur); k++)
+                {
+                    if (LooksLikeRoot(cur)) return cur;
+                    try { cur = Path.GetDirectoryName(cur); } catch { cur = null; }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>读"已安装的程序"清单：DisplayName 命中 DSH 的条目，取其安装位置/图标路径。</summary>
+        static string DetectRootFromUninstall(List<string> log)
+        {
+            RegistryKey[] hives = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
+            for (int h = 0; h < hives.Length; h++)
+            {
+                for (int s = 0; s < RegUninstallKeys.Length; s++)
+                {
+                    RegistryKey k = null;
+                    try
+                    {
+                        k = hives[h].OpenSubKey(RegUninstallKeys[s]);
+                        if (k == null) continue;
+                        string[] names = k.GetSubKeyNames();
+                        for (int i = 0; i < names.Length; i++)
+                        {
+                            RegistryKey e = null;
+                            try
+                            {
+                                e = k.OpenSubKey(names[i]);
+                                if (e == null) continue;
+                                string dn = e.GetValue("DisplayName") as string;
+                                if (!LooksLikeDshName(dn)) continue;
+                                string hit = ProbeRegPath(e.GetValue("InstallLocation") as string);
+                                if (hit == null) hit = ProbeRegPath(e.GetValue("DisplayIcon") as string);
+                                if (hit == null) hit = ProbeRegPath(e.GetValue("UninstallString") as string);
+                                if (hit != null) { log.Add("注册表已安装程序（" + dn + "）"); return hit; }
+                            }
+                            catch { }
+                            finally { if (e != null) e.Close(); }
+                        }
+                    }
+                    catch { }
+                    finally { if (k != null) k.Close(); }
+                }
+            }
+            if (SkipFast) log.Add("注册表已安装程序：没有匹配 DSH 的条目");
+            return null;
+        }
+
+        /// <summary>读 MuiCache（双击过的 exe）与 RunMRU（Win+R 历史），取 DSH 相关的可执行文件反推安装根。</summary>
+        static string DetectRootFromShellHistory(List<string> log)
+        {
+            string[] keys = new string[] {
+                @"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache",
+                @"Software\Microsoft\Windows\ShellNoRoam\MuiCache"
+            };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                RegistryKey k = null;
+                try
+                {
+                    k = Registry.CurrentUser.OpenSubKey(keys[i]);
+                    if (k == null) continue;
+                    string[] names = k.GetValueNames();
+                    int seen = 0;
+                    for (int n = 0; n < names.Length && seen < 2000; n++)
+                    {
+                        seen++;
+                        string key = names[n];
+                        if (string.IsNullOrEmpty(key)) continue;
+                        string p = key;
+                        if (p.EndsWith(".FriendlyAppName", StringComparison.OrdinalIgnoreCase)) p = p.Substring(0, p.Length - 16);
+                        else if (p.EndsWith(".ApplicationCompany", StringComparison.OrdinalIgnoreCase)) p = p.Substring(0, p.Length - 21);
+                        else continue;
+                        if (p.IndexOf(".exe", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        string low = p.ToLowerInvariant();
+                        if (!(low.Contains("dsh") || low.Contains("deepseek") || low.Contains("harness"))) continue;
+                        string hit = ProbeRegPath(p);
+                        if (hit != null) { log.Add("资源管理器运行记录（MuiCache）"); return hit; }
+                    }
+                }
+                catch { }
+                finally { if (k != null) k.Close(); }
+            }
+            RegistryKey ru = null;
+            try
+            {
+                ru = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU");
+                if (ru != null)
+                {
+                    foreach (string n in ru.GetValueNames())
+                    {
+                        string v = ru.GetValue(n) as string;
+                        if (!LooksLikeDshName(v)) continue;
+                        string hit = ProbeRegPath(v);
+                        if (hit != null) { log.Add("Win+R 运行历史（RunMRU）"); return hit; }
+                    }
+                }
+            }
+            catch { }
+            finally { if (ru != null) ru.Close(); }
+            if (SkipFast) log.Add("运行记录（MuiCache / RunMRU）：没有匹配 DSH 的记录");
+            return null;
+        }
+
+        // ── 上次定位成功的结果缓存（v1.1.0 新增）──────────────────────────
+        public static bool UseCache = true;
+        /// <summary>--no-fast：跳过"端口/ node 进程 / 缓存"三条快通道，只用慢通道定位（排查用）。</summary>
+        public static bool SkipFast = false;
+
+        static string CacheFile()
+        {
+            string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrEmpty(la)) return null;
+            return Path.Combine(Path.Combine(la, "DSHDoctor"), "last-root.txt");
+        }
+
+        static string LoadCachedRoot(List<string> log)
+        {
+            if (!UseCache) return null;
+            string f = CacheFile();
+            if (string.IsNullOrEmpty(f) || !File.Exists(f)) return null;
+            try
+            {
+                string v = File.ReadAllText(f, Encoding.UTF8).Trim();
+                if (v.Length > 3 && LooksLikeRoot(v)) { log.Add("上次定位成功的路径（缓存，可用 --no-cache 忽略）"); return v; }
+            }
+            catch { }
+            return null;
+        }
+
+        public static void SaveCachedRoot(string root)
+        {
+            if (string.IsNullOrEmpty(root) || !LooksLikeRoot(root)) return;
+            string f = CacheFile();
+            if (string.IsNullOrEmpty(f)) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(f));
+                File.WriteAllText(f, root, new UTF8Encoding(false));
+            }
+            catch { }
         }
 
         /// <summary>扫桌面与开始菜单的 .lnk，从快捷方式的目标反推安装目录。</summary>
@@ -290,15 +509,29 @@ namespace DshDoctor
                 dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
                 dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
                 dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms));
+                // v1.1.0：最近使用（Recent）与快速启动栏 —— 用户双击过的 DSH 启动器会留在这两处
+                dirs.Add(Environment.GetFolderPath(Environment.SpecialFolder.Recent));
+                try
+                {
+                    string ap = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                    if (!string.IsNullOrEmpty(ap))
+                        dirs.Add(Path.Combine(ap, @"Microsoft\Internet Explorer\Quick Launch"));
+                }
+                catch { }
                 List<string> links = new List<string>();
                 for (int i = 0; i < dirs.Count; i++)
                 {
                     string d = dirs[i];
                     if (string.IsNullOrEmpty(d) || !Directory.Exists(d)) continue;
-                    try { links.AddRange(Directory.GetFiles(d, "*.lnk", SearchOption.AllDirectories)); }
+                    try
+                    {
+                        string[] fs = Directory.GetFiles(d, "*.lnk", SearchOption.AllDirectories);
+                        int cap = (d == Environment.GetFolderPath(Environment.SpecialFolder.Recent)) ? 600 : fs.Length;
+                        for (int x = 0; x < fs.Length && x < cap; x++) links.Add(fs[x]);
+                    }
                     catch { }
                 }
-                if (links.Count == 0) return null;
+                if (links.Count == 0) { if (SkipFast) log.Add("快捷方式：桌面/开始菜单/最近使用里没有 .lnk"); return null; }
                 Type t = Type.GetTypeFromProgID("WScript.Shell");
                 if (t == null) return null;
                 object shell = Activator.CreateInstance(t);
@@ -313,7 +546,7 @@ namespace DshDoctor
                             string target = tp as string;
                             if (string.IsNullOrEmpty(target)) continue;
                             string dir = Path.GetDirectoryName(target);
-                            for (int k = 0; k < 3 && !string.IsNullOrEmpty(dir); k++)
+                            for (int k = 0; k < 5 && !string.IsNullOrEmpty(dir); k++)
                             {
                                 if (LooksLikeRoot(dir))
                                 {
@@ -332,6 +565,7 @@ namespace DshDoctor
                 }
             }
             catch { }
+            if (SkipFast) log.Add("快捷方式：桌面/开始菜单/最近使用/快速启动栏的 .lnk 都没有指向 DSH 安装根");
             return null;
         }
 
@@ -372,6 +606,33 @@ namespace DshDoctor
             }
             for (int i = 0; i < cands.Count; i++)
                 if (LooksLikeRoot(cands[i])) { log.Add("常见位置 " + cands[i]); return cands[i]; }
+            // v1.1.0：精确名单没命中时，再看每个盘根与用户常用目录下一层里"名字沾边"的文件夹，
+            // 这样把安装目录改成 MyDSH / 深度求索-harness 之类的自定义名字也能找到（只列一层，代价很低）。
+            List<string> fuzzyBases = new List<string>();
+            for (int i = 0; i < drives.Count; i++) fuzzyBases.Add(drives[i] + "\\");
+            fuzzyBases.Add(upf);
+            fuzzyBases.Add(Path.Combine(upf, "Desktop"));
+            fuzzyBases.Add(Path.Combine(upf, "Documents"));
+            fuzzyBases.Add(Path.Combine(upf, "Downloads"));
+            fuzzyBases.Add(pf);
+            fuzzyBases.Add(pf86);
+            fuzzyBases.Add(la);
+            for (int b = 0; b < fuzzyBases.Count; b++)
+            {
+                string baseDir = fuzzyBases[b];
+                if (string.IsNullOrEmpty(baseDir) || !Directory.Exists(baseDir)) continue;
+                try
+                {
+                    foreach (string sub in Directory.GetDirectories(baseDir))
+                    {
+                        if (SkipDir(sub)) continue;
+                        if (!LooksLikeDshName(Path.GetFileName(sub))) continue;
+                        if (LooksLikeRoot(sub)) { log.Add("常见位置（自定义目录名）" + sub); return sub; }
+                    }
+                }
+                catch { }
+            }
+            if (SkipFast) log.Add("常见位置：精确名单与模糊匹配都没有命中");
             return null;
         }
 
@@ -569,27 +830,45 @@ namespace DshDoctor
         /// </summary>
         internal static string ScanForRoot(List<string> roots, int maxDepth, int budget, int logMaxMs, List<string> log, string tag)
         {
-            Queue<KeyValuePair<string, int>> q = new Queue<KeyValuePair<string, int>>();
+            // v1.1.0：双队列。已经露出 node/ 或 dsh/ 子目录的分支进 hot，优先展开，
+            // 这样在巨型目录里也能尽快撞到真安装根；其余按原广度优先顺序走 cold。
+            Queue<KeyValuePair<string, int>> hot = new Queue<KeyValuePair<string, int>>();
+            Queue<KeyValuePair<string, int>> cold = new Queue<KeyValuePair<string, int>>();
             for (int i = 0; i < roots.Count; i++)
             {
-                try { if (!string.IsNullOrEmpty(roots[i]) && Directory.Exists(roots[i])) q.Enqueue(new KeyValuePair<string, int>(roots[i], 0)); }
+                try { if (!string.IsNullOrEmpty(roots[i]) && Directory.Exists(roots[i])) cold.Enqueue(new KeyValuePair<string, int>(roots[i], 0)); }
                 catch { }
             }
             int visited = 0;
-            int t0 = Environment.TickCount;
-            while (q.Count > 0)
+            int hits = 0;
+            string best = null;
+            int bestScore = 0;
+            Stopwatch sw = Stopwatch.StartNew();
+            while (hot.Count > 0 || cold.Count > 0)
             {
-                KeyValuePair<string, int> cur = q.Dequeue();
+                KeyValuePair<string, int> cur = hot.Count > 0 ? hot.Dequeue() : cold.Dequeue();
                 visited++;
-                if ((visited & 255) == 0 && Environment.TickCount - t0 > logMaxMs)
+                if ((visited & 127) == 0 && sw.ElapsedMilliseconds > logMaxMs)
                 {
                     log.Add(tag + "：达到时间上限（" + (logMaxMs / 1000) + " 秒，已检查 " + visited + " 个目录）仍未命中");
                     break;
                 }
                 if (visited > budget) { log.Add(tag + "：达到上限（已检查 " + budget + " 个目录）仍未命中"); break; }
                 int sc = ScoreRoot(cur.Key);
-                if (sc >= 45) { log.Add(tag + "：命中 " + cur.Key + "（结构评分 " + sc + "）"); return cur.Key; }
+                if (sc >= 45)
+                {
+                    hits++;
+                    if (sc > bestScore) { bestScore = sc; best = cur.Key; }
+                    // 高置信度（找到 bin.js）就直接收工，不必再翻完整个盘
+                    if (sc >= 100) { log.Add(tag + "：命中 " + cur.Key + "（结构评分 " + sc + "，高置信）"); return cur.Key; }
+                }
                 if (cur.Value >= maxDepth) continue;
+                bool promising = false;
+                try
+                {
+                    promising = Directory.Exists(Path.Combine(cur.Key, "node")) || Directory.Exists(Path.Combine(cur.Key, "dsh"));
+                }
+                catch { }
                 string[] subs;
                 try { subs = Directory.GetDirectories(cur.Key); }
                 catch { continue; }
@@ -598,10 +877,16 @@ namespace DshDoctor
                     try
                     {
                         if (SkipDir(subs[i])) continue;
-                        q.Enqueue(new KeyValuePair<string, int>(subs[i], cur.Value + 1));
+                        Queue<KeyValuePair<string, int>> target = promising ? hot : cold;
+                        target.Enqueue(new KeyValuePair<string, int>(subs[i], cur.Value + 1));
                     }
                     catch { }
                 }
+            }
+            if (best != null)
+            {
+                log.Add(tag + "：命中 " + best + "（结构评分 " + bestScore + "，本轮候选 " + hits + " 个）");
+                return best;
             }
             return null;
         }
@@ -635,6 +920,11 @@ namespace DshDoctor
             List<string> log = new List<string>();
             string rootArg = Arg(args, "--root");
             string portArg = Arg(args, "--port");
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i] == "--no-cache") { UseCache = false; log.Add("按要求跳过上次定位缓存（--no-cache）"); }
+                if (args[i] == "--no-fast") { SkipFast = true; log.Add("按要求跳过快速通道，只用慢通道定位（--no-fast）"); }
+            }
             if (!string.IsNullOrEmpty(portArg))
             {
                 int pv;
@@ -645,6 +935,7 @@ namespace DshDoctor
                 }
             }
             Cfg.Root = DetectRoot(rootArg, log);
+            if (!string.IsNullOrEmpty(Cfg.Root)) SaveCachedRoot(Cfg.Root);
             Cfg.Home = DetectHome(Cfg.Root, !string.IsNullOrEmpty(rootArg), log);
             Cfg.NodeExe = DetectNode(Cfg.Root, Arg(args, "--node"), log);
             Cfg.NodeDir = string.IsNullOrEmpty(Cfg.NodeExe) ? "" : Path.GetDirectoryName(Cfg.NodeExe);
@@ -2271,6 +2562,18 @@ namespace DshDoctor
             {
                 AttachParentConsole();
                 Environment.ExitCode = DeploySelf();
+                return;
+            }
+            if (args.Length > 0 && args[0] == "--probe")
+            {
+                // 只做路径探测并打印结果，不跑全套检查（提交 issue 时附上这段输出最有用）
+                AttachParentConsole();
+                Console.WriteLine("安装目录：" + (string.IsNullOrEmpty(Cfg.Root) ? "（未探测到）" : Cfg.Root));
+                Console.WriteLine("数据目录：" + (string.IsNullOrEmpty(Cfg.Home) ? "（未探测到）" : Cfg.Home));
+                Console.WriteLine("Node    ：" + (string.IsNullOrEmpty(Cfg.NodeExe) ? "（未探测到）" : Cfg.NodeExe));
+                Console.WriteLine("主程序  ：" + (string.IsNullOrEmpty(Cfg.DshBin) ? "（未探测到）" : Cfg.DshBin));
+                Console.WriteLine("探测过程：" + (string.IsNullOrEmpty(Cfg.Note) ? "（无）" : Cfg.Note));
+                Environment.ExitCode = string.IsNullOrEmpty(Cfg.Root) ? 2 : 0;
                 return;
             }
             if (args.Length > 0 && args[0] == "--auto")

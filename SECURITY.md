@@ -2,7 +2,7 @@
 
 ## 支持版本
 
-只有 [最新 Release](https://github.com/HF-MTF/DSH-OneClick-Doctor/releases/latest) 提供安全修复。旧版本请先升级再报告。
+只有 [最新 Release](https://github.com/HFRin/DSH-OneClick-Doctor/releases/latest) 提供安全修复。旧版本请先升级再报告。
 
 ## 报告安全问题
 
