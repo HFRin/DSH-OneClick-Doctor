@@ -57,7 +57,7 @@
 - 补齐社区健康文件：`CONTRIBUTING.md`、`CODE_OF_CONDUCT.md`、`SECURITY.md`、`README_EN.md`、`.github/` 下的 Issue 与 PR 模板、`.gitattributes`
 - README 增加徽章、下载入口、目录导航与「参与贡献」章节，并修正「项目结构」使其与实际仓库一致
 - `app.manifest` 的程序集标识由 `DshLauncher.app` 更正为 `DshDoctor.app`（**需重新编译才会生效**）
-- LICENSE 版权署名更新为 `HF-MTF (HFRin)`
+- LICENSE 版权署名改为 `HFRin (Nie Lin)`（账号旧名 HF-MTF）
 
 ## v1.0.4 — 2026-09-29
 

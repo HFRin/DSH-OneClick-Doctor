@@ -84,4 +84,4 @@ Issues and pull requests are welcome — please read [CONTRIBUTING.md](CONTRIBUT
 
 ## License
 
-[MIT](LICENSE) © 2026 [HF-MTF](https://github.com/HF-MTF) (HFRin)
+[MIT](LICENSE) © 2026 [HFRin](https://github.com/HFRin)

@@ -5,10 +5,10 @@
 [English](README_EN.md) ｜ **简体中文**
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/HF-MTF/DSH-OneClick-Doctor?label=release&color=green)](https://github.com/HFRin/DSH-OneClick-Doctor/releases/latest)
+[![Release](https://img.shields.io/github/v/release/HFRin/DSH-OneClick-Doctor?label=release&color=green)](https://github.com/HFRin/DSH-OneClick-Doctor/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)](https://github.com/HFRin/DSH-OneClick-Doctor)
 [![.NET Framework](https://img.shields.io/badge/.NET%20Framework-4.8-512BD4?logo=dotnet&logoColor=white)](https://github.com/HFRin/DSH-OneClick-Doctor)
-[![Stars](https://img.shields.io/github/stars/HF-MTF/DSH-OneClick-Doctor?style=social)](https://github.com/HFRin/DSH-OneClick-Doctor/stargazers)
+[![Stars](https://img.shields.io/github/stars/HFRin/DSH-OneClick-Doctor?style=social)](https://github.com/HFRin/DSH-OneClick-Doctor/stargazers)
 
 > DeepSeek Harness 起不来、插件加载失败、页面打不开的时候，双击它 —— 自己查出病因，能修的顺手修好，再复检一遍告诉你结果。
 
@@ -306,4 +306,4 @@ DSH 一键诊断报告   2026-09-29 14:20:51
 
 ## 许可证
 
-[MIT](LICENSE) © 2026 [HF-MTF](https://github.com/HF-MTF) (HFRin)
+[MIT](LICENSE) © 2026 [HFRin](https://github.com/HFRin)
